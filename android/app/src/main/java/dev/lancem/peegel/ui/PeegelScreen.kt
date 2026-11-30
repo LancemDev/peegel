@@ -338,6 +338,9 @@ private fun ClipRow(item: ClipItem, onClick: () -> Unit) {
                                 .clip(RoundedCornerShape(8.dp)),
                         )
                     } ?: Text("Image", style = MaterialTheme.typography.bodyMedium)
+                } else if (item.filePath != null) {
+                    Text(item.name ?: "File", maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium)
+                    Text(item.mime, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 } else {
                     Text(item.text, maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium)
                 }

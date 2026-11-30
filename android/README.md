@@ -6,9 +6,10 @@ Kotlin + Jetpack Compose app. Requires Android 10 (API 29) or newer.
 
 - **Computer → phone:** a foreground service keeps an encrypted connection to
   your computer. Anything copied there is put on the phone's clipboard
-  automatically.
+  automatically; text, images and documents up to 20 MB are transferred.
 - **Phone → computer:** Android only lets the app on screen read the clipboard,
-  so sending takes one tap:
+  so sending takes one tap. Text, images and shared documents up to 20 MB are
+  transferred; shared files from any app are accepted. Sending takes:
   - the **Send clipboard** Quick Settings tile,
   - the **Send clipboard** button in Peegel's notification,
   - **Share → Send to computer** from any app,

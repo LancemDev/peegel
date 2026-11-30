@@ -142,7 +142,7 @@ class MainActivity : ComponentActivity() {
         val content = ClipFiles.read(this, clipboard.primaryClip)
         val message = when {
             content == null -> "Clipboard is empty"
-            app.sync.send(content.mime, content.body) -> "Sent"
+            app.sync.send(content.mime, content.body, content.name) -> "Sent"
             else -> "Not connected to your computer"
         }
         Toast.makeText(this, message, Toast.LENGTH_SHORT).show()

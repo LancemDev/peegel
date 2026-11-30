@@ -76,7 +76,8 @@ async fn handle(core: Arc<Core>, stream: TcpStream) -> Result<()> {
 }
 
 async fn send_handshake(ws: &mut Ws, message: &Handshake) -> Result<()> {
-    ws.send(Message::text(serde_json::to_string(message)?)).await?;
+    ws.send(Message::text(serde_json::to_string(message)?))
+        .await?;
     Ok(())
 }
 
@@ -178,7 +179,12 @@ async fn handshake(core: &Core, ws: &mut Ws) -> Result<Session> {
     Ok(session)
 }
 
-async fn send_frame(ws: &mut Ws, session: &mut Session, header: &Header, body: &[u8]) -> Result<()> {
+async fn send_frame(
+    ws: &mut Ws,
+    session: &mut Session,
+    header: &Header,
+    body: &[u8],
+) -> Result<()> {
     let frame = session.tx.seal(&protocol::encode(header, body));
     ws.send(Message::binary(frame)).await?;
     Ok(())
@@ -205,13 +211,14 @@ async fn run_session(core: &Core, ws: &mut Ws, session: &mut Session) -> Result<
                         match header {
                             Header::Ping => send_frame(ws, session, &Header::Pong, &[]).await?,
                             Header::Pong => {}
-                            Header::Clip { id, mime, sha256, .. } => {
+                            Header::Clip { id, mime, sha256, name, .. } => {
                                 if let Err(err) = core.remote_clip(
                                     &session.device_id,
                                     &session.device_name,
                                     id,
                                     mime,
                                     sha256,
+                                    name,
                                     body,
                                 ) {
                                     log::warn!("dropped clip from {}: {err:#}", session.device_name);
@@ -238,6 +245,7 @@ async fn run_session(core: &Core, ws: &mut Ws, session: &mut Session) -> Result<
                     mime: clip.mime.clone(),
                     sha256: clip.sha256.clone(),
                     ts: clip.ts,
+                    name: clip.name.clone(),
                 };
                 send_frame(ws, session, &header, &clip.data).await?;
             }

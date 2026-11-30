@@ -76,15 +76,19 @@ fn set_autostart(app: AppHandle, enabled: bool) -> Result<(), String> {
 }
 
 fn notify_received(app: &AppHandle, clip: &core::Clip) {
-    let body = if clip.mime == clipboard::TEXT_MIME {
+    let body = if clip.mime == clipboard::TEXT_MIME && clip.name.is_none() {
         let text = String::from_utf8_lossy(&clip.data);
         let mut preview: String = text.chars().take(120).collect();
         if text.chars().count() > 120 {
             preview.push('…');
         }
         preview
-    } else {
+    } else if let Some(name) = &clip.name {
+        format!("{name} copied to the clipboard")
+    } else if clip.mime.starts_with("image/") {
         "Image copied to the clipboard".to_string()
+    } else {
+        "Document copied to the clipboard".to_string()
     };
     let _ = app
         .notification()
@@ -197,7 +201,9 @@ pub fn run() {
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info")).init();
 
     tauri::Builder::default()
-        .plugin(tauri_plugin_single_instance::init(|app, _, _| show_window(app)))
+        .plugin(tauri_plugin_single_instance::init(|app, _, _| {
+            show_window(app)
+        }))
         .plugin(tauri_plugin_autostart::init(
             MacosLauncher::LaunchAgent,
             Some(vec![MINIMIZED_ARG]),
@@ -223,6 +229,7 @@ pub fn run() {
             let limits = clipboard::Limits {
                 max_text_bytes: protocol::MAX_FRAME_BYTES - 1024,
                 max_image_bytes: core.config().max_image_bytes,
+                max_file_bytes: core.config().max_file_bytes,
             };
             clipboard::watch(limits, move |clip, initial| {
                 watcher_core.local_clip_changed(clip, initial);

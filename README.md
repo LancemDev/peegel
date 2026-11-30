@@ -3,8 +3,8 @@
 **Shared clipboard between your Android phone and your Linux laptop over local Wi‑Fi.**
 
 Copy on the laptop → paste on the phone. Copy on the phone → paste on the laptop.
-Text and images. No cloud, no account; everything stays on your network and is
-end-to-end encrypted.
+Text, images, documents and other files. No cloud, no account; everything stays
+on your network and is end-to-end encrypted.
 
 > Status: early development. See the [milestones](https://github.com/LancemDev/peegel/milestones).
 
@@ -20,8 +20,8 @@ end-to-end encrypted.
 
 | Direction        | How                                                                 |
 |------------------|---------------------------------------------------------------------|
-| Laptop → Phone   | Automatic. Anything you copy on the laptop lands in the phone's clipboard. |
-| Phone → Laptop   | One tap: Quick Settings tile, the notification's **Send clipboard** button, or the Share menu. Android 10+ blocks background apps from reading the clipboard. |
+| Laptop → Phone   | Automatic. Anything you copy on the laptop lands in the phone's clipboard; files up to 20 MB are transferred with their name. |
+| Phone → Laptop   | One tap: Quick Settings tile, the notification's **Send clipboard** button, or the Share menu. Android 10+ blocks background apps from reading the clipboard; shared files up to 20 MB are transferred. |
 
 Received clips go straight to the clipboard without a popup. Desktop notifications
 are opt-in (Settings), and the tray's **Recent clips** menu keeps the last 8 clips

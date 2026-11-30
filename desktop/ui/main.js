@@ -50,7 +50,8 @@ function renderClips() {
     origin.textContent = clip.from_phone ? "📱" : "💻";
     origin.classList.toggle("phone", clip.from_phone);
     const isImage = clip.mime.startsWith("image/");
-    item.querySelector(".preview").textContent = isImage ? "" : clip.preview;
+    const isDocument = !isImage && clip.mime !== "text/plain";
+    item.querySelector(".preview").textContent = isImage ? "" : (clip.name || clip.preview || (isDocument ? "Document" : ""));
     item.querySelector(".preview").classList.toggle("hidden", isImage);
     if (isImage && clip.thumb) {
       const thumb = item.querySelector(".thumb");

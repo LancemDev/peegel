@@ -1,7 +1,7 @@
 # Peegel wire protocol (v1)
 
-Peegel syncs clipboard contents (text and images) between a desktop and an
-Android phone on the same local network. The desktop acts as the **server**,
+Peegel syncs clipboard contents (text, images and documents/files) between a
+desktop and an Android phone on the same local network. The desktop acts as the **server**,
 the phone as the **client**.
 
 ## Transport
@@ -107,9 +107,15 @@ u32 big-endian header length | header (UTF-8 JSON) | body (raw bytes)
 | `{"t":"auth"}`                                                      | empty         |
 | `{"t":"welcome"}`                                                   | empty         |
 | `{"t":"ping"}` / `{"t":"pong"}`                                     | empty         |
-| `{"t":"clip","id":"<uuid>","mime":"…","sha256":"<hex>","ts":<ms>}`  | clip contents |
+| `{"t":"clip","id":"<uuid>","mime":"…","sha256":"<hex>","ts":<ms>,"name":"…"?}` | clip contents |
 
-Supported `mime` values: `text/plain` (UTF-8 body), `image/png`, `image/jpeg`.
+Supported `mime` values: `text/plain` (UTF-8 body), `image/png`, `image/jpeg`,
+and document MIME types such as `application/pdf`, `text/plain`, `application/msword`,
+`application/vnd.openxmlformats-officedocument.wordprocessingml.document`,
+`application/vnd.oasis.opendocument.text`, or `application/octet-stream`.
+`name` is optional; when present it carries the original file name for documents.
+Non-image documents are limited to 20 MiB; images to 20 MiB; text to a 32 MiB frame.
+Frames are at most 32 MiB.
 
 `sha256` is the hex SHA-256 of the body. Each side remembers the hash of the
 last clip it applied or sent, and ignores clipboard changes with the same hash.

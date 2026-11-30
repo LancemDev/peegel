@@ -16,9 +16,12 @@ use std::{
 use anyhow::{anyhow, Result};
 use wl_clipboard_rs::{copy, paste, watch};
 
+use crate::crypto;
+
 pub const TEXT_MIME: &str = "text/plain";
 pub const PNG_MIME: &str = "image/png";
 pub const JPEG_MIME: &str = "image/jpeg";
+pub const DOCUMENT_MIME: &str = "application/octet-stream";
 const URI_LIST_MIME: &str = "text/uri-list";
 
 const WAYLAND_TEXT_MIMES: &[&str] = &[
@@ -37,12 +40,23 @@ const PASSWORD_HINT_MIME: &str = "x-kde-passwordManagerHint";
 pub struct LocalClip {
     pub mime: String,
     pub data: Vec<u8>,
+    /// Original file name for document clips.
+    pub name: Option<String>,
+}
+
+impl LocalClip {
+    /// Documents are non-image files; `name` distinguishes a file named like
+    /// plain text from a plain-text clip.
+    pub fn is_document(&self) -> bool {
+        self.name.is_some() && !self.mime.starts_with("image/")
+    }
 }
 
 #[derive(Debug, Clone, Copy)]
 pub struct Limits {
     pub max_text_bytes: usize,
     pub max_image_bytes: usize,
+    pub max_file_bytes: usize,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -107,10 +121,10 @@ fn choose_mime(offered: &[String]) -> Option<(&'static str, &'static str)> {
         .map(|mime| (*mime, *mime))
 }
 
-/// Turns a copied `file://` URI into the image it points at.
+/// Turns a copied `file://` URI into the file it points at.
 ///
-/// File managers copy a file as a URI or URI list, not as image bytes. Without
-/// this, the phone receives the path as text instead of the image.
+/// File managers copy a file as a URI or URI list, not as file bytes. Without
+/// this, the phone receives the path as text instead of a document.
 fn resolve_file_uri(clip: LocalClip, source_mime: &str, limits: Limits) -> LocalClip {
     if clip.mime != TEXT_MIME {
         return clip;
@@ -144,22 +158,44 @@ fn resolve_file_uri(clip: LocalClip, source_mime: &str, limits: Limits) -> Local
     let Ok(metadata) = fs::metadata(&path) else {
         return clip;
     };
-    if !metadata.is_file() || metadata.len() > limits.max_image_bytes as u64 {
+    if !metadata.is_file() || metadata.len() > limits.max_file_bytes as u64 {
         return clip;
     }
     let Ok(data) = fs::read(&path) else {
         return clip;
     };
-    let mime = match image::guess_format(&data) {
-        Ok(image::ImageFormat::Png) => PNG_MIME,
-        Ok(image::ImageFormat::Jpeg) => JPEG_MIME,
-        _ => return clip,
+    let image = match image::guess_format(&data) {
+        Ok(image::ImageFormat::Png) => Some(PNG_MIME),
+        Ok(image::ImageFormat::Jpeg) => Some(JPEG_MIME),
+        _ => None,
     };
-    log::debug!("reading copied image file: {}", path.display());
-    LocalClip {
-        mime: mime.into(),
-        data,
+    if let Some(mime) = image {
+        if data.len() > limits.max_image_bytes {
+            return clip;
+        }
+        let name = file_name(&path);
+        log::debug!("reading copied image file: {}", path.display());
+        return LocalClip {
+            mime: mime.into(),
+            data,
+            name,
+        };
     }
+    if data.len() > limits.max_file_bytes {
+        return clip;
+    }
+    let name = file_name(&path);
+    log::debug!("reading copied document file: {}", path.display());
+    LocalClip {
+        mime: DOCUMENT_MIME.to_string(),
+        data,
+        name,
+    }
+}
+
+fn file_name(path: &std::path::Path) -> Option<String> {
+    path.file_name()
+        .map(|name| name.to_string_lossy().into_owned())
 }
 
 fn wayland_loop<F>(mut watcher: watch::Watcher, limits: Limits, mut on_change: F)
@@ -208,6 +244,7 @@ where
                     LocalClip {
                         mime: mime.into(),
                         data,
+                        name: None,
                     },
                     source_mime,
                     limits,
@@ -254,6 +291,7 @@ where
                         LocalClip {
                             mime: TEXT_MIME.into(),
                             data: text.clone().into_bytes(),
+                            name: None,
                         },
                         TEXT_MIME,
                         limits,
@@ -273,6 +311,7 @@ where
                         LocalClip {
                             mime: PNG_MIME.into(),
                             data: png,
+                            name: None,
                         },
                         initial,
                     ),
@@ -334,9 +373,13 @@ fn wayland_image_sources(clip: &LocalClip) -> Vec<copy::MimeSource> {
 
 /// Replaces the system clipboard contents.
 pub fn set(clip: &LocalClip) -> Result<()> {
+    if clip.is_document() {
+        return set_document(clip);
+    }
+    let is_text = clip.mime == TEXT_MIME;
     match BACKEND.get().copied().unwrap_or(Backend::Polling) {
         Backend::Wayland => {
-            if clip.mime == TEXT_MIME {
+            if is_text {
                 copy::Options::new().copy(
                     copy::Source::Bytes(clip.data.clone().into_boxed_slice()),
                     copy::MimeType::Text,
@@ -351,7 +394,7 @@ pub fn set(clip: &LocalClip) -> Result<()> {
                 *guard = Some(arboard::Clipboard::new()?);
             }
             let clipboard = guard.as_mut().unwrap();
-            if clip.mime == TEXT_MIME {
+            if is_text {
                 clipboard.set_text(String::from_utf8_lossy(&clip.data).into_owned())?;
             } else {
                 let rgba = image::load_from_memory(&clip.data)?.to_rgba8();
@@ -364,6 +407,75 @@ pub fn set(clip: &LocalClip) -> Result<()> {
         }
     }
     Ok(())
+}
+
+/// Puts a document on the clipboard as a file, preserving its file name.
+fn set_document(clip: &LocalClip) -> Result<()> {
+    let file = write_clipboard_file(clip)?;
+    match BACKEND.get().copied().unwrap_or(Backend::Polling) {
+        Backend::Wayland => {
+            let uri = url::Url::from_file_path(&file)
+                .map(|url| url.to_string())
+                .map_err(|_| anyhow!("could not make a file URL for {}", file.display()))?;
+            let uri_list = format!("{uri}\r\n").into_bytes().into_boxed_slice();
+            copy::Options::new().copy_multi(vec![copy::MimeSource {
+                source: copy::Source::Bytes(uri_list),
+                mime_type: copy::MimeType::Specific(URI_LIST_MIME.into()),
+            }])?;
+        }
+        Backend::Polling => {
+            let mut guard = ARBOARD.lock().unwrap();
+            if guard.is_none() {
+                *guard = Some(arboard::Clipboard::new()?);
+            }
+            let clipboard = guard.as_mut().unwrap();
+            clipboard.set().file_list(&[file])?;
+        }
+    }
+    Ok(())
+}
+
+fn write_clipboard_file(clip: &LocalClip) -> Result<std::path::PathBuf> {
+    let sha = crypto::sha256_hex(&clip.data);
+    let dir = std::env::temp_dir().join("peegel-clipboard").join(&sha);
+    fs::create_dir_all(&dir)?;
+    let fallback = format!("clip.{}", document_extension(&clip.mime));
+    let name = safe_file_name(clip.name.as_deref().unwrap_or(&fallback), &fallback);
+    let file = dir.join(name);
+    fs::write(&file, &clip.data)?;
+    Ok(file)
+}
+
+fn document_extension(mime: &str) -> &str {
+    match mime {
+        "application/pdf" => "pdf",
+        "application/octet-stream" => "bin",
+        mime => mime.rsplit('/').next().unwrap_or("bin"),
+    }
+}
+
+fn safe_file_name(name: &str, fallback: &str) -> String {
+    let base = name
+        .rsplit(|c| c == '/' || c == '\\')
+        .next()
+        .unwrap_or(name)
+        .trim();
+    let sanitized: String = base
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '.' || c == '_' || c == '-' {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    let sanitized = sanitized.trim_matches('.').trim();
+    if sanitized.is_empty() {
+        fallback.to_string()
+    } else {
+        sanitized.to_string()
+    }
 }
 
 /// Small PNG preview for the history list, as a data URL, plus the original size.
@@ -400,6 +512,7 @@ mod tests {
         let clip = LocalClip {
             mime: JPEG_MIME.into(),
             data: encode(image::ImageFormat::Jpeg),
+            name: None,
         };
         let sources = wayland_image_sources(&clip);
         assert_eq!(sources.len(), 2);
@@ -422,6 +535,7 @@ mod tests {
         let clip = LocalClip {
             mime: PNG_MIME.into(),
             data: encode(image::ImageFormat::Png),
+            name: None,
         };
         let sources = wayland_image_sources(&clip);
         assert_eq!(sources.len(), 1);
@@ -435,6 +549,7 @@ mod tests {
         Limits {
             max_text_bytes: 1024 * 1024,
             max_image_bytes: 1024 * 1024,
+            max_file_bytes: 1024 * 1024,
         }
     }
 
@@ -454,6 +569,7 @@ mod tests {
         let clip = LocalClip {
             mime: TEXT_MIME.into(),
             data: file_uri(&path).into_bytes(),
+            name: None,
         };
         let resolved = resolve_file_uri(clip, TEXT_MIME, limits());
         assert_eq!(resolved.mime.as_str(), PNG_MIME);
@@ -475,6 +591,7 @@ mod tests {
         let clip = LocalClip {
             mime: TEXT_MIME.into(),
             data: text.into_bytes(),
+            name: None,
         };
         let resolved = resolve_file_uri(clip, URI_LIST_MIME, limits());
         assert_eq!(resolved.mime.as_str(), JPEG_MIME);
@@ -483,16 +600,22 @@ mod tests {
     }
 
     #[test]
-    fn non_image_file_uri_stays_text() {
+    fn non_image_file_uri_is_read_as_document() {
         let path = temp_file("notes.txt", b"hello");
         let text = file_uri(&path);
         let clip = LocalClip {
             mime: TEXT_MIME.into(),
-            data: text.clone().into_bytes(),
+            data: text.into_bytes(),
+            name: None,
         };
         let resolved = resolve_file_uri(clip, TEXT_MIME, limits());
-        assert_eq!(resolved.mime.as_str(), TEXT_MIME);
-        assert_eq!(resolved.data, text.into_bytes());
+        assert_eq!(resolved.mime.as_str(), DOCUMENT_MIME);
+        assert_eq!(resolved.data, b"hello");
+        assert_eq!(
+            resolved.name.as_deref().map(|n| n.ends_with("notes.txt")),
+            Some(true)
+        );
+        assert!(resolved.is_document());
         let _ = std::fs::remove_file(path);
     }
 
@@ -501,6 +624,7 @@ mod tests {
         let clip = LocalClip {
             mime: TEXT_MIME.into(),
             data: b"hello".to_vec(),
+            name: None,
         };
         let resolved = resolve_file_uri(clip, TEXT_MIME, limits());
         assert_eq!(resolved.mime.as_str(), TEXT_MIME);

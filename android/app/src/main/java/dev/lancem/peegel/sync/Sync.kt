@@ -53,8 +53,12 @@ data class ClipItem(
     val size: Int,
     val fromPhone: Boolean,
     val ts: Long,
+    /** Original file name for document clips. */
+    val name: String? = null,
     /** Local copy of an image clip, used for previews and copying it again. */
     val imagePath: String? = null,
+    /** Local copy of any file clip, used for copying it again. */
+    val filePath: String? = null,
     val sha256: String = "",
 )
 
@@ -152,7 +156,7 @@ class Sync(private val context: Context, val store: Store) {
     }
 
     /** Queues a clip for the computer. Returns false if not connected. */
-    fun send(mime: String, body: ByteArray): Boolean {
+    fun send(mime: String, body: ByteArray, name: String? = null): Boolean {
         val channel = activeInbox ?: return false
         val sha = Crypto.sha256Hex(body)
         lastHash = sha
@@ -161,6 +165,7 @@ class Sync(private val context: Context, val store: Store) {
             .put("mime", mime)
             .put("sha256", sha)
             .put("ts", System.currentTimeMillis())
+        if (!name.isNullOrBlank()) header.put("name", name)
         addHistory(header, body, fromPhone = true)
         return channel.trySend(Event.Send(header, body)).isSuccess
     }
@@ -168,9 +173,9 @@ class Sync(private val context: Context, val store: Store) {
     /** Copies a history entry back onto this phone's clipboard. */
     fun recopy(item: ClipItem) {
         val clip = when {
-            item.mime == Protocol.TEXT_MIME -> ClipData.newPlainText("Peegel", item.text)
-            item.imagePath != null && java.io.File(item.imagePath).exists() ->
-                ClipFiles.imageClip(context, java.io.File(item.imagePath))
+            item.mime == Protocol.TEXT_MIME && item.name == null -> ClipData.newPlainText("Peegel", item.text)
+            item.filePath != null && java.io.File(item.filePath).exists() ->
+                ClipFiles.fileClip(context, java.io.File(item.filePath))
             else -> return
         }
         clipboard.setPrimaryClip(clip)
@@ -388,13 +393,13 @@ class Sync(private val context: Context, val store: Store) {
         if (Crypto.sha256Hex(body) != sha) return
         if (_paused.value) return
         val mime = header.getString("mime")
-        if (mime != Protocol.TEXT_MIME && !ClipFiles.isImage(mime)) return
+        val name = header.optString("name", "").takeIf { it.isNotBlank() }
         if (sha != lastHash) {
             lastHash = sha
-            val clip = if (mime == Protocol.TEXT_MIME) {
+            val clip = if (mime == Protocol.TEXT_MIME && name == null) {
                 ClipData.newPlainText("Peegel", String(body))
             } else {
-                ClipFiles.imageClip(context, ClipFiles.store(context, sha, mime, body))
+                ClipFiles.fileClip(context, ClipFiles.store(context, sha, mime, body, name))
             }
             if (Build.VERSION.SDK_INT >= 34) {
                 clip.description.extras = PersistableBundle().apply {
@@ -409,19 +414,22 @@ class Sync(private val context: Context, val store: Store) {
     private fun addHistory(header: JSONObject, body: ByteArray, fromPhone: Boolean) {
         val mime = header.getString("mime")
         val sha = header.getString("sha256")
-        val imagePath = if (ClipFiles.isImage(mime)) {
-            runCatching { ClipFiles.store(context, sha, mime, body).path }.getOrNull()
+        val name = header.optString("name", "").takeIf { it.isNotBlank() }
+        val file = if (mime != Protocol.TEXT_MIME || name != null || ClipFiles.isImage(mime)) {
+            runCatching { ClipFiles.store(context, sha, mime, body, name) }.getOrNull()
         } else {
             null
         }
         val item = ClipItem(
             id = header.getString("id"),
             mime = mime,
-            text = if (mime == Protocol.TEXT_MIME) String(body).take(2_000) else "",
+            name = name,
+            text = if (mime == Protocol.TEXT_MIME && name == null) String(body).take(2_000) else "",
             size = body.size,
             fromPhone = fromPhone,
             ts = System.currentTimeMillis(),
-            imagePath = imagePath,
+            imagePath = if (ClipFiles.isImage(mime)) file?.path else null,
+            filePath = file?.path,
             sha256 = sha,
         )
         _history.update { list -> (listOf(item) + list.filterNot { it.sha256 == sha }).take(50) }

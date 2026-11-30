@@ -50,6 +50,9 @@ pub enum Header {
         mime: String,
         sha256: String,
         ts: u64,
+        /// Original file name for document clips.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        name: Option<String>,
     },
 }
 
@@ -85,6 +88,7 @@ mod tests {
             mime: "text/plain".into(),
             sha256: "00".into(),
             ts: 5,
+            name: None,
         };
         let frame = encode(&header, b"body");
         let (decoded, body) = decode(&frame).unwrap();
@@ -94,8 +98,15 @@ mod tests {
 
     #[test]
     fn handshake_json_shape() {
-        let json = r#"{"t":"hello","v":1,"mode":"pair","device_id":"d","device_name":"n","nonce":"AA"}"#;
+        let json =
+            r#"{"t":"hello","v":1,"mode":"pair","device_id":"d","device_name":"n","nonce":"AA"}"#;
         let parsed: Handshake = serde_json::from_str(json).unwrap();
-        assert!(matches!(parsed, Handshake::Hello { mode: Mode::Pair, .. }));
+        assert!(matches!(
+            parsed,
+            Handshake::Hello {
+                mode: Mode::Pair,
+                ..
+            }
+        ));
     }
 }

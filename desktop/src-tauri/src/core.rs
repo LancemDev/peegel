@@ -37,16 +37,18 @@ pub struct Clip {
     /// `None` when the clip was copied on this computer.
     pub origin_device: Option<String>,
     pub origin_name: String,
+    /// Original file name for document clips.
+    pub name: Option<String>,
     /// Data URL preview and original dimensions, for images.
     pub thumb: Option<(String, u32, u32)>,
 }
 
 impl Clip {
     fn is_supported_mime(mime: &str) -> bool {
-        matches!(
-            mime,
-            clipboard::TEXT_MIME | clipboard::PNG_MIME | clipboard::JPEG_MIME
-        )
+        !mime.is_empty()
+            && (!mime.starts_with("image/")
+                || mime == clipboard::PNG_MIME
+                || mime == clipboard::JPEG_MIME)
     }
 
     fn thumb_for(mime: &str, data: &[u8]) -> Option<(String, u32, u32)> {
@@ -58,7 +60,7 @@ impl Clip {
 
 /// One-line label for the tray's recent-clips menu.
 fn clip_menu_label(clip: &Clip) -> String {
-    if clip.mime == clipboard::TEXT_MIME {
+    if clip.mime == clipboard::TEXT_MIME && clip.name.is_none() {
         let text: String = String::from_utf8_lossy(&clip.data)
             .chars()
             .take(256)
@@ -72,11 +74,18 @@ fn clip_menu_label(clip: &Clip) -> String {
         } else {
             preview
         }
-    } else {
+    } else if clip.mime.starts_with("image/") {
         match &clip.thumb {
             Some((_, width, height)) => format!("Image · {width}×{height}"),
             None => "Image".to_string(),
         }
+    } else {
+        let name = clip.name.clone().unwrap_or_else(|| "Document".to_string());
+        let mut label = name.split_whitespace().collect::<Vec<_>>().join(" ");
+        if label.chars().count() > 48 {
+            label = label.chars().take(47).collect::<String>() + "…";
+        }
+        label
     }
 }
 
@@ -92,6 +101,7 @@ pub struct DeviceView {
 pub struct ClipView {
     id: String,
     mime: String,
+    name: Option<String>,
     preview: String,
     size: usize,
     thumb: Option<String>,
@@ -293,6 +303,7 @@ impl Core {
             ts: now_ms(),
             origin_device: None,
             origin_name: "This computer".into(),
+            name: local.name,
         };
         self.push_history(clip.clone());
         if !self.paused() {
@@ -309,6 +320,7 @@ impl Core {
         id: String,
         mime: String,
         sha256: String,
+        name: Option<String>,
         body: &[u8],
     ) -> Result<()> {
         if !Clip::is_supported_mime(&mime) {
@@ -316,6 +328,11 @@ impl Core {
         }
         if mime.starts_with("image/") && body.len() > self.config().max_image_bytes {
             bail!("image larger than the size limit");
+        }
+        let is_document =
+            !mime.starts_with("image/") && (mime != clipboard::TEXT_MIME || name.is_some());
+        if is_document && body.len() > self.config().max_file_bytes {
+            bail!("document larger than the size limit");
         }
         if crypto::sha256_hex(body) != sha256 {
             bail!("clip hash mismatch");
@@ -332,11 +349,13 @@ impl Core {
             ts: now_ms(),
             origin_device: Some(device_id.to_string()),
             origin_name: device_name.to_string(),
+            name,
         };
         if self.mark_current(&clip.sha256) {
             clipboard::set(&LocalClip {
                 mime: clip.mime.clone(),
                 data: clip.data.to_vec(),
+                name: clip.name.clone(),
             })?;
             // Forward to any other connected phones.
             let _ = self.outgoing.send(Arc::new(clip.clone()));
@@ -367,6 +386,7 @@ impl Core {
         clipboard::set(&LocalClip {
             mime: clip.mime,
             data: clip.data.to_vec(),
+            name: clip.name,
         })
     }
 
@@ -411,7 +431,8 @@ impl Core {
             .map(|c| ClipView {
                 id: c.id.clone(),
                 mime: c.mime.clone(),
-                preview: if c.mime == clipboard::TEXT_MIME {
+                name: c.name.clone(),
+                preview: if c.mime == clipboard::TEXT_MIME && c.name.is_none() {
                     String::from_utf8_lossy(&c.data)
                         .chars()
                         .take(PREVIEW_CHARS)
@@ -456,6 +477,7 @@ mod tests {
             ts: 0,
             origin_device: None,
             origin_name: String::new(),
+            name: None,
         }
     }
 

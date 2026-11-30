@@ -32,11 +32,11 @@ class SendActivity : Activity() {
             val stream = IntentCompat.getParcelableExtra(intent, Intent.EXTRA_STREAM, Uri::class.java)
             val text = intent.getStringExtra(Intent.EXTRA_TEXT)
             val content = when {
-                stream != null -> ClipFiles.readImage(this, stream)
+                stream != null -> ClipFiles.readUri(this, stream)
                 !text.isNullOrEmpty() -> ClipFiles.Content(Protocol.TEXT_MIME, text.toByteArray())
                 else -> null
             }
-            if (content == null) finishWith("Nothing to send (images up to 20 MB)") else send(content)
+            if (content == null) finishWith("Nothing to send (files up to 20 MB)") else send(content)
         } else {
             // Reading the clipboard has to wait until this window has focus.
             handler.postDelayed({ if (!handled) finishWith("Couldn't read the clipboard") }, 1_500)
@@ -54,7 +54,7 @@ class SendActivity : Activity() {
 
     private fun send(content: ClipFiles.Content) {
         val sync = app.sync
-        if (sync.send(content.mime, content.body)) {
+        if (sync.send(content.mime, content.body, content.name)) {
             val name = (sync.status.value as? Status.Connected)?.name ?: "computer"
             finishWith("Sent to $name")
         } else {

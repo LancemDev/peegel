@@ -24,6 +24,8 @@ pub struct Config {
     pub port: u16,
     pub paused: bool,
     pub max_image_bytes: usize,
+    /// Maximum size of a non-image document clip.
+    pub max_file_bytes: usize,
     /// Show a desktop notification when a clip arrives from a phone.
     pub notify_on_receive: bool,
     pub devices: Vec<PairedDevice>,
@@ -37,6 +39,7 @@ impl Default for Config {
             port: protocol::DEFAULT_PORT,
             paused: false,
             max_image_bytes: 20 * 1024 * 1024,
+            max_file_bytes: 20 * 1024 * 1024,
             notify_on_receive: false,
             devices: Vec::new(),
         }
